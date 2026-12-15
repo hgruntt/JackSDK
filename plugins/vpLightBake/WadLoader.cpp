@@ -485,4 +485,106 @@ void TexLightCatalog::LoadInfoTexlights( qWorld_t *world )
 		LogLine( "texlights: info_texlights added %d textures", added );
 }
 
+ExternalTextureCache &GetExtTextureCache()
+{
+	static ExternalTextureCache s_cache;
+	return s_cache;
+}
+
+void ExternalTextureCache::Clear()
+{
+	m_cache.clear();
+}
+
+const DecodedWadTexture *ExternalTextureCache::FindOrDecodeMatDiffuse( const char *texName, bool allowDirectFallback, Color3 *outAvgLuma )
+{
+	if ( outAvgLuma )
+		*outAvgLuma = Color3{};
+	if ( !texName || !*texName )
+		return nullptr;
+
+	const bj_host_ext_t *ext = GetHostExt();
+	if ( !ext || !ext->pfnDecodeImageFile )
+		return nullptr;
+
+	std::string key;
+	for ( const char *p = texName; *p; ++p )
+	{
+		char c = static_cast<char>( toupper( static_cast<unsigned char>( *p ) ) );
+		if ( c == '\\' ) c = '/';
+		key.push_back( c );
+	}
+
+	auto it = m_cache.find( key );
+	if ( it != m_cache.end() )
+	{
+		if ( outAvgLuma && it->second.hasLuma )
+			*outAvgLuma = it->second.avgLuma;
+		return it->second.hasDiffuse ? &it->second.diffuse : nullptr;
+	}
+
+	CacheItem item;
+	bj_material_desc_t mat{};
+	bool foundMat = ( ext->pfnFindMaterial && ext->pfnFindMaterial( texName, nullptr, &mat ) != 0 );
+
+	if ( foundMat && mat.lumaPath[0] != '\0' )
+	{
+		bj_decoded_image_t lumaImg{};
+		if ( ext->pfnDecodeImageFile( mat.lumaPath, 64, &lumaImg ) && lumaImg.rgba && lumaImg.width > 0 && lumaImg.height > 0 )
+		{
+			size_t nPix = static_cast<size_t>( lumaImg.width ) * static_cast<size_t>( lumaImg.height );
+			double sr = 0.0, sg = 0.0, sb = 0.0;
+			for ( size_t i = 0; i < nPix; ++i )
+			{
+				sr += lumaImg.rgba[i * 4 + 0];
+				sg += lumaImg.rgba[i * 4 + 1];
+				sb += lumaImg.rgba[i * 4 + 2];
+			}
+			if ( nPix > 0 )
+			{
+				item.hasLuma = true;
+				item.avgLuma = Color3(
+					static_cast<float>( ( sr / nPix ) / 255.0 ),
+					static_cast<float>( ( sg / nPix ) / 255.0 ),
+					static_cast<float>( ( sb / nPix ) / 255.0 ) );
+			}
+		}
+		if ( ext->pfnFreeDecodedImage )
+			ext->pfnFreeDecodedImage( &lumaImg );
+	}
+
+	std::string diffPath;
+	if ( foundMat && mat.diffusePath[0] != '\0' )
+		diffPath = mat.diffusePath;
+	else if ( allowDirectFallback )
+		diffPath = std::string( "textures/" ) + texName;
+
+	if ( !diffPath.empty() )
+	{
+		bj_decoded_image_t diffImg{};
+		if ( ext->pfnDecodeImageFile( diffPath.c_str(), 128, &diffImg ) && diffImg.rgba && diffImg.width > 0 && diffImg.height > 0 )
+		{
+			size_t nPix = static_cast<size_t>( diffImg.width ) * static_cast<size_t>( diffImg.height );
+			item.hasDiffuse = true;
+			item.diffuse.name = texName;
+			item.diffuse.width = static_cast<int>( diffImg.width );
+			item.diffuse.height = static_cast<int>( diffImg.height );
+			item.diffuse.rgb.resize( nPix * 3 );
+			for ( size_t i = 0; i < nPix; ++i )
+			{
+				item.diffuse.rgb[i * 3 + 0] = diffImg.rgba[i * 4 + 0];
+				item.diffuse.rgb[i * 3 + 1] = diffImg.rgba[i * 4 + 1];
+				item.diffuse.rgb[i * 3 + 2] = diffImg.rgba[i * 4 + 2];
+			}
+		}
+		if ( ext->pfnFreeDecodedImage )
+			ext->pfnFreeDecodedImage( &diffImg );
+	}
+
+	auto [ins, ok] = m_cache.emplace( std::move( key ), std::move( item ) );
+	if ( outAvgLuma && ins->second.hasLuma )
+		*outAvgLuma = ins->second.avgLuma;
+	return ins->second.hasDiffuse ? &ins->second.diffuse : nullptr;
+}
+
 } // namespace lightbake

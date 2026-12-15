@@ -458,17 +458,30 @@ void ExtractFaceGeometry( SceneData &scene, qEntity_t *ent, qBrush_t *brush, qFa
 	}
 
 	const DecodedWadTexture *wadTex = GetWadCache().FindOrDecode( bf.textureName );
-	if ( wadTex && wadTex->width > 0 && wadTex->height > 0 && !wadTex->rgb.empty() )
+	Color3 matLumaAvg;
+	const DecodedWadTexture *matTex = GetExtTextureCache().FindOrDecodeMatDiffuse( bf.textureName, wadTex == nullptr, &matLumaAvg );
+	const DecodedWadTexture *albedoTex = matTex ? matTex : wadTex;
+
+	if ( wadTex && wadTex->width > 0 && wadTex->height > 0 )
 	{
 		bf.texWidth = wadTex->width;
 		bf.texHeight = wadTex->height;
+	}
+	else if ( matTex && matTex->width > 0 && matTex->height > 0 )
+	{
+		bf.texWidth = matTex->width;
+		bf.texHeight = matTex->height;
+	}
+
+	if ( albedoTex && !albedoTex->rgb.empty() )
+	{
 		double r = 0.0, g = 0.0, b = 0.0;
-		const size_t nPix = wadTex->rgb.size() / 3;
+		const size_t nPix = albedoTex->rgb.size() / 3;
 		for ( size_t i = 0; i < nPix; ++i )
 		{
-			r += wadTex->rgb[i * 3 + 0];
-			g += wadTex->rgb[i * 3 + 1];
-			b += wadTex->rgb[i * 3 + 2];
+			r += albedoTex->rgb[i * 3 + 0];
+			g += albedoTex->rgb[i * 3 + 1];
+			b += albedoTex->rgb[i * 3 + 2];
 		}
 		if ( nPix > 0 )
 		{
@@ -476,6 +489,12 @@ void ExtractFaceGeometry( SceneData &scene, qEntity_t *ent, qBrush_t *brush, qFa
 			bf.albedo.g = static_cast<float>( ( g / nPix ) / 255.0 );
 			bf.albedo.b = static_cast<float>( ( b / nPix ) / 255.0 );
 		}
+	}
+
+	if ( matLumaAvg.r > 0.015f || matLumaAvg.g > 0.015f || matLumaAvg.b > 0.015f )
+	{
+		bf.hasMatLuma = true;
+		bf.matLumaEmission = matLumaAvg;
 	}
 
 	BuildTangentFrame( bf.normal, bf.tangentU, bf.tangentV );
@@ -736,15 +755,27 @@ void GenerateTexLightEmitters( SceneData &scene, int chop )
 			break;
 		}
 
+		bool fromLuma = false;
 		if ( !matched )
 			matched = catalog.Lookup( face.textureName, emitColor, scalar );
+
+		if ( !matched && face.hasMatLuma )
+		{
+			emitColor = face.matLumaEmission;
+			scale = 1.5f;
+			scalar = false;
+			matched = true;
+			fromLuma = true;
+		}
 
 		if ( !matched || scale <= 0.0f )
 			continue;
 
-		Color3 radColor = scalar
-			? Color3( face.albedo.r * emitColor.r * scale, face.albedo.g * emitColor.r * scale, face.albedo.b * emitColor.r * scale )
-			: Color3( face.albedo.r * emitColor.r * scale, face.albedo.g * emitColor.g * scale, face.albedo.b * emitColor.b * scale );
+		Color3 radColor = fromLuma
+			? Color3( emitColor.r * scale, emitColor.g * scale, emitColor.b * scale )
+			: ( scalar
+				? Color3( face.albedo.r * emitColor.r * scale, face.albedo.g * emitColor.r * scale, face.albedo.b * emitColor.r * scale )
+				: Color3( face.albedo.r * emitColor.r * scale, face.albedo.g * emitColor.g * scale, face.albedo.b * emitColor.b * scale ) );
 
 		if ( radColor.r <= 0.0f && radColor.g <= 0.0f && radColor.b <= 0.0f )
 			continue;

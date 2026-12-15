@@ -77,7 +77,25 @@ private:
 	std::vector<Entry> m_rules;
 };
 
+class ExternalTextureCache
+{
+public:
+	void Clear();
+	const DecodedWadTexture *FindOrDecodeMatDiffuse( const char *texName, bool allowDirectFallback, Color3 *outAvgLuma = nullptr );
+
+private:
+	struct CacheItem
+	{
+		bool hasDiffuse = false;
+		DecodedWadTexture diffuse;
+		bool hasLuma = false;
+		Color3 avgLuma;
+	};
+	std::unordered_map<std::string, CacheItem> m_cache;
+};
+
 WadTextureCache &GetWadCache();
+ExternalTextureCache &GetExtTextureCache();
 TexLightCatalog &GetTexLightCatalog();
 
 } // namespace lightbake

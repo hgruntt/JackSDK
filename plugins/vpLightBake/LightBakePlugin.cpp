@@ -24,6 +24,7 @@ namespace lightbake
 namespace
 {
 
+const bj_host_ext_t *g_hostExt = nullptr;
 BakeSettings g_settings;
 char g_wadPath[260] = {};
 char g_lastStage[128] = {};
@@ -139,6 +140,13 @@ void OnCompileClicked()
 	{
 		LogLine( "restoring previous preview before rebuilding geometry" );
 		GetPreviewManager().RestorePreview( true );
+	}
+
+	GetExtTextureCache().Clear();
+	if ( const bj_host_ext_t *ext = GetHostExt() )
+	{
+		LogLine( "hostExt: active (%d .mat materials registered)",
+		         ext->pfnGetMaterialCount ? ext->pfnGetMaterialCount() : 0 );
 	}
 
 	ScanWadsAndLog( g_wadPath );
@@ -337,6 +345,16 @@ pluginActionDesc_t g_actionFixBakedTextureNames = {
 
 } // namespace
 
+const bj_host_ext_t *GetHostExt()
+{
+	return g_hostExt;
+}
+
+void SetHostExt( const bj_host_ext_t *ext )
+{
+	g_hostExt = ext;
+}
+
 void LogLine( const char *format, ... )
 {
 	const char *tmp = getenv( "TEMP" );
@@ -384,4 +402,12 @@ DLL_EXPORT int vpEnumActions( pfnRegisterAction registerAction, void *pluginMana
 	registerAction( &lightbake::g_actionRestoreBakedLighting, pluginManager );
 	registerAction( &lightbake::g_actionFixBakedTextureNames, pluginManager );
 	return 1;
+}
+
+DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
+{
+	if ( !hostExt || version != BJ_HOST_EXT_VERSION || hostExt->structSize < sizeof( bj_host_ext_t ) )
+		return -1;
+	lightbake::SetHostExt( hostExt );
+	return 0;
 }

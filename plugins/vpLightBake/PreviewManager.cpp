@@ -122,7 +122,7 @@ PreviewManager::~PreviewManager()
 
 bool PreviewManager::HasActivePreview() const
 {
-	return !m_savedFaces.empty();
+	return !m_savedFaces.empty() || m_extLightmapPreview;
 }
 
 void PreviewManager::UpdateMouseHook( bool enable )
@@ -221,6 +221,9 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 	const int faceCount = static_cast<int>( scene.faces.size() );
 
 	WadTextureCache &wadCache = GetWadCache();
+	ExternalTextureCache &extTexCache = GetExtTextureCache();
+	const bj_host_ext_t *ext = GetHostExt();
+	const bool useSeparateLightmap = ( ext != nullptr && ext->pfnSetFaceLightmap != nullptr && !settings.renameTextures );
 
 	for ( int i = 0; i < faceCount; ++i )
 	{
@@ -239,6 +242,82 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 		if ( spanS < 1.0f || spanT < 1.0f )
 		{
 			++skipped;
+			continue;
+		}
+
+		if ( useSeparateLightmap )
+		{
+			float lmResStep = std::max( { 2.0f, bf.lmChop * 0.25f, spanS / 128.0f, spanT / 128.0f } );
+			int texW = std::clamp( NextPowerOf2( std::max( 4, static_cast<int>( ceilf( spanS / lmResStep ) ) + 1 ) ), 4, 128 );
+			int texH = std::clamp( NextPowerOf2( std::max( 4, static_cast<int>( ceilf( spanT / lmResStep ) ) + 1 ) ), 4, 128 );
+
+			size_t texBytes = static_cast<size_t>( texW ) * texH * 3;
+			if ( usedBytes + texBytes > kMaxPreviewTextureBudgetBytes )
+			{
+				int rem = faceCount - i;
+				Sys_Warning( "LightBake: texture budget exhausted, %d faces were not previewed", rem );
+				skipped += rem;
+				break;
+			}
+
+			std::vector<uint8_t> rgb( texBytes );
+			for ( int y = 0; y < texH; ++y )
+			{
+				float fy = ( texH > 1 ) ? ( static_cast<float>( y ) / static_cast<float>( texH - 1 ) ) : 0.5f;
+				float sT = bf.minT + fy * spanT;
+				for ( int x = 0; x < texW; ++x )
+				{
+					float fx = ( texW > 1 ) ? ( static_cast<float>( x ) / static_cast<float>( texW - 1 ) ) : 0.5f;
+					float sS = bf.minS + fx * spanS;
+
+					vec3_t samplePos;
+					if ( !bf.polyVerts.empty() )
+					{
+						const vec3_t &v0 = bf.polyVerts[0];
+						float dS = sS - DotProduct( v0, bf.tangentU );
+						float dT = sT - DotProduct( v0, bf.tangentV );
+						samplePos = v0 + bf.tangentU * dS + bf.tangentV * dT;
+					}
+					else
+					{
+						samplePos = bf.tangentU * sS + bf.tangentV * sT + bf.normal * bf.planeDist;
+					}
+
+					Color3 irr;
+					SampleFaceLightGrid( bf, bf.totalLight, samplePos, irr );
+					size_t dstIdx = ( static_cast<size_t>( y ) * texW + x ) * 3;
+					rgb[dstIdx + 0] = static_cast<uint8_t>( std::clamp( static_cast<int>( irr.r + 0.5f ), 0, 255 ) );
+					rgb[dstIdx + 1] = static_cast<uint8_t>( std::clamp( static_cast<int>( irr.g + 0.5f ), 0, 255 ) );
+					rgb[dstIdx + 2] = static_cast<uint8_t>( std::clamp( static_cast<int>( irr.b + 0.5f ), 0, 255 ) );
+				}
+			}
+
+			const int vc = bf.face->m_vertexCount;
+			if ( vc < 3 || !bf.face->m_vertices )
+			{
+				++skipped;
+				continue;
+			}
+
+			std::vector<float> uvPairs( static_cast<size_t>( vc ) * 2 );
+			for ( int v = 0; v < vc; ++v )
+			{
+				const vec3_t &pos = bf.face->m_vertices[v].coords;
+				float uNorm = std::clamp( ( DotProduct( pos, bf.tangentU ) - bf.minS ) / spanS, 0.0f, 1.0f );
+				float vNorm = std::clamp( ( DotProduct( pos, bf.tangentV ) - bf.minT ) / spanT, 0.0f, 1.0f );
+				uvPairs[static_cast<size_t>( v ) * 2 + 0] = ( 0.5f + uNorm * static_cast<float>( texW - 1 ) ) / static_cast<float>( texW );
+				uvPairs[static_cast<size_t>( v ) * 2 + 1] = ( 0.5f + vNorm * static_cast<float>( texH - 1 ) ) / static_cast<float>( texH );
+			}
+
+			if ( !ext->pfnSetFaceLightmap( bf.editorEntityId, bf.editorBrushId, bf.editorFaceId,
+			                               texW, texH, rgb.data(), uvPairs.data(), vc ) )
+			{
+				++skipped;
+				continue;
+			}
+
+			usedBytes += texBytes;
+			++previewed;
 			continue;
 		}
 
@@ -261,6 +340,10 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 
 		std::vector<uint8_t> rgb( texBytes );
 		const DecodedWadTexture *wadTex = wadCache.FindOrDecode( bf.textureName );
+		const DecodedWadTexture *matTex = extTexCache.FindOrDecodeMatDiffuse( bf.textureName, wadTex == nullptr );
+		const DecodedWadTexture *sampleTex = matTex ? matTex : wadTex;
+		const float sampleScaleU = ( sampleTex && bf.texWidth > 0 ) ? ( static_cast<float>( sampleTex->width ) / static_cast<float>( bf.texWidth ) ) : 1.0f;
+		const float sampleScaleV = ( sampleTex && bf.texHeight > 0 ) ? ( static_cast<float>( sampleTex->height ) / static_cast<float>( bf.texHeight ) ) : 1.0f;
 		const int subSamples = ( step > 1.01f ) ? std::clamp( static_cast<int>( ceilf( step ) ), 2, 4 ) : 1;
 
 		for ( int y = 0; y < texH; ++y )
@@ -273,9 +356,9 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 				float baseR = 0.0f, baseG = 0.0f, baseB = 0.0f;
 				if ( subSamples == 1 )
 				{
-					float texU = bf.gradU_S * sS + bf.gradU_T * sT + bf.uvOffsetU;
-					float texV = bf.gradV_S * sS + bf.gradV_T * sT + bf.uvOffsetV;
-					WadTextureCache::SampleBilinearRGB( wadTex, texU, texV, baseR, baseG, baseB );
+					float texU = ( bf.gradU_S * sS + bf.gradU_T * sT + bf.uvOffsetU ) * sampleScaleU;
+					float texV = ( bf.gradV_S * sS + bf.gradV_T * sT + bf.uvOffsetV ) * sampleScaleV;
+					WadTextureCache::SampleBilinearRGB( sampleTex, texU, texV, baseR, baseG, baseB );
 				}
 				else
 				{
@@ -286,10 +369,10 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 						for ( int sx = 0; sx < subSamples; ++sx )
 						{
 							float subS = bf.minS + ( x + ( sx + 0.5f ) * invSub ) * step;
-							float texU = bf.gradU_S * subS + bf.gradU_T * subT + bf.uvOffsetU;
-							float texV = bf.gradV_S * subS + bf.gradV_T * subT + bf.uvOffsetV;
+							float texU = ( bf.gradU_S * subS + bf.gradU_T * subT + bf.uvOffsetU ) * sampleScaleU;
+							float texV = ( bf.gradV_S * subS + bf.gradV_T * subT + bf.uvOffsetV ) * sampleScaleV;
 							float sr = 160.0f, sg = 160.0f, sb = 160.0f;
-							WadTextureCache::SampleBilinearRGB( wadTex, texU, texV, sr, sg, sb );
+							WadTextureCache::SampleBilinearRGB( sampleTex, texU, texV, sr, sg, sb );
 							baseR += sr;
 							baseG += sg;
 							baseB += sb;
@@ -380,12 +463,20 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 			bf.brush->render_unkint = 0;
 	}
 
+	if ( useSeparateLightmap && previewed > 0 )
+	{
+		m_extLightmapPreview = true;
+		if ( ext->pfnCommitLightmaps )
+			ext->pfnCommitLightmaps();
+	}
+
 	if ( progressCb )
 		progressCb( faceCount, faceCount, "Building viewport preview..." );
 
 	if ( settings.logPreviewSummary )
-		Sys_Printf( "LightBake: %d faces previewed, %d skipped, %d KiB of textures",
-		            previewed, skipped, static_cast<int>( usedBytes >> 10 ) );
+		Sys_Printf( "LightBake: %d faces previewed, %d skipped, %d KiB of %s",
+		            previewed, skipped, static_cast<int>( usedBytes >> 10 ),
+		            useSeparateLightmap ? "lightmaps" : "textures" );
 
 	if ( previewed > 0 && settings.restoreOnClick )
 		UpdateMouseHook( true );
@@ -395,8 +486,26 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 
 bool PreviewManager::RestorePreview( bool immediateDestroy )
 {
-	if ( m_savedFaces.empty() )
+	if ( m_savedFaces.empty() && !m_extLightmapPreview )
 		return false;
+
+	bool restoredExt = false;
+	if ( m_extLightmapPreview )
+	{
+		if ( const bj_host_ext_t *ext = GetHostExt(); ext && ext->pfnClearFaceLightmaps )
+		{
+			ext->pfnClearFaceLightmaps();
+			restoredExt = true;
+		}
+		m_extLightmapPreview = false;
+	}
+
+	if ( m_savedFaces.empty() )
+	{
+		m_previewWorld = nullptr;
+		UpdateMouseHook( false );
+		return restoredExt;
+	}
 
 	qWorld_t *world = Global_GetCurrentWorld();
 	bool exactMirror = ( world != nullptr && world == m_previewWorld );
@@ -457,7 +566,7 @@ bool PreviewManager::RestorePreview( bool immediateDestroy )
 	m_savedFaces.clear();
 	m_previewWorld = nullptr;
 	UpdateMouseHook( false );
-	return sameWorld;
+	return restoredExt || sameWorld;
 }
 
 void PreviewManager::FixBakedTextureNames( qWorld_t *world )

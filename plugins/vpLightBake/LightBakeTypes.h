@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "PluginMeta.h"
+#include "JackMaterialApi.h"
 
 namespace lightbake
 {
@@ -99,6 +100,8 @@ struct BakedFace
 	bool isLiquid = false;
 
 	Color3 albedo{ 0.5f, 0.5f, 0.5f };
+	bool hasMatLuma = false;
+	Color3 matLumaEmission;
 	bool isTexLight = false;
 	Color3 emission;
 
@@ -247,5 +250,7 @@ inline void DirectionFromAngles( const vec3_t &angles, vec3_t &forwardOut )
 }
 
 bool ParseBakedTextureName( const char *texName, char *outOriginal, size_t outSize );
+const bj_host_ext_t *GetHostExt();
+void SetHostExt( const bj_host_ext_t *ext );
 
 } // namespace lightbake

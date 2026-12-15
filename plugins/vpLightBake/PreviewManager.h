@@ -42,6 +42,7 @@ private:
 
 	qWorld_t *m_previewWorld = nullptr;
 	uint32_t m_generation = 0;
+	bool m_extLightmapPreview = false;
 	std::vector<SavedFaceState> m_savedFaces;
 	std::vector<qShader_t *> m_deferredDestroy;
 };
