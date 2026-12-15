@@ -314,7 +314,17 @@ void CollectLightsForEntity( SceneData &scene, qWorld_t *world, qEntity_t *ent )
 	if ( const char *distStr = GetEntityKeyValue( ent, "_distance" ) )
 		light.distance = static_cast<float>( atof( distStr ) );
 	if ( const char *falloffStr = GetEntityKeyValue( ent, "_falloff" ) )
-		light.falloffMode = atoi( falloffStr );
+	{
+		int f = atoi( falloffStr );
+		// In hlrad / pxrad, _falloff 0 (default) and 2/3 use inverse-square; 1 is linear (1/d).
+		light.falloffMode = ( f == 1 ) ? 1 : 3;
+	}
+	if ( const char *fadeStr = GetEntityKeyValue( ent, "_fade" ) )
+	{
+		float fade = static_cast<float>( atof( fadeStr ) );
+		if ( fade > 0.01f )
+			light.color = light.color * ( 1.0f / fade );
+	}
 
 	light.isSpot = isSpot;
 	if ( isSpot )

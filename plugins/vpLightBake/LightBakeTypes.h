@@ -38,7 +38,7 @@ struct BakeSettings
 	int chop = 16;
 	int bounces = 4;
 	bool bounceEnabled = true;
-	float surfaceReflectWeight = 0.0f; // Blends default 0.5 grey reflectance with face albedo when > 0
+	float surfaceReflectWeight = 0.65f; // Blends default 0.5 grey reflectance with face albedo when > 0
 	float brightness = 2.0f;           // -scale
 	float sky = 1.0f;                  // -sky
 	float gamma = 0.5f;
