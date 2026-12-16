@@ -84,7 +84,28 @@ typedef struct bj_host_ext_s {
     // UI helpers
     void (*pfnInvalidateViewport)(void);
     void (*pfnLogMessage)(const char* msg);
+
+    // Camera & Walk Mode helpers
+    int (*pfnGetActiveCamera)(float* outPos3, float* outAngles3);
+    void (*pfnSetActiveCamera)(const float* pos3, const float* angles3);
+    void (*pfnSetWalkModeHandler)(void (*cb)(float dtSeconds, int keyMask, void* userData), void* userData);
+
+    // Dialog helpers
+    void (*pfnDialogAddButton)(const char* btnText, void (*cb)(void));
+    void (*pfnDialogSetFloat)(const char* key, float value);
+    void (*pfnDialogSetInt)(const char* key, int value);
 } bj_host_ext_t;
+
+#define BJ_WALK_KEY_FORWARD  (1 << 0)
+#define BJ_WALK_KEY_BACK     (1 << 1)
+#define BJ_WALK_KEY_LEFT     (1 << 2)
+#define BJ_WALK_KEY_RIGHT    (1 << 3)
+#define BJ_WALK_KEY_JUMP     (1 << 4)
+#define BJ_WALK_KEY_SPRINT   (1 << 5)
+#define BJ_WALK_KEY_CROUCH   (1 << 6)
+#define BJ_WALK_KEY_EXIT     (1 << 7)
+
+typedef void (*pfnBjWalkTickCallback_t)(float dtSeconds, int keyMask, void* userData);
 
 typedef int (*vpBlackJackExtInit_t)(const bj_host_ext_t* hostExt, int version);
 

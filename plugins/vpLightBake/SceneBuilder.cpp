@@ -866,12 +866,24 @@ void BuildLightmapSamples( SceneData &scene, int requestedChop )
 				continue;
 			}
 
-			float oS = floorf( face.minS / fChop );
-			float oT = floorf( face.minT / fChop );
-			face.lmOriginS = oS * fChop;
-			face.lmOriginT = oT * fChop;
-			int w = std::clamp( static_cast<int>( floorf( ( face.maxS - face.lmOriginS ) / fChop ) ) + 1, 2, 256 );
-			int h = std::clamp( static_cast<int>( floorf( ( face.maxT - face.lmOriginT ) / fChop ) ) + 1, 2, 256 );
+			float faceChop = fChop;
+			float oS = floorf( face.minS / faceChop );
+			float oT = floorf( face.minT / faceChop );
+			face.lmOriginS = oS * faceChop;
+			face.lmOriginT = oT * faceChop;
+			int rawW = static_cast<int>( floorf( ( face.maxS - face.lmOriginS ) / faceChop ) ) + 1;
+			int rawH = static_cast<int>( floorf( ( face.maxT - face.lmOriginT ) / faceChop ) ) + 1;
+			if ( rawW > 256 || rawH > 256 )
+			{
+				float needS = ( rawW > 256 ) ? ( face.maxS - face.minS ) / 254.0f : faceChop;
+				float needT = ( rawH > 256 ) ? ( face.maxT - face.minT ) / 254.0f : faceChop;
+				faceChop = std::max( { fChop, needS, needT } );
+				face.lmChop = faceChop;
+				face.lmOriginS = floorf( face.minS / faceChop ) * faceChop;
+				face.lmOriginT = floorf( face.minT / faceChop ) * faceChop;
+			}
+			int w = std::clamp( static_cast<int>( floorf( ( face.maxS - face.lmOriginS ) / faceChop ) ) + 1, 2, 256 );
+			int h = std::clamp( static_cast<int>( floorf( ( face.maxT - face.lmOriginT ) / faceChop ) ) + 1, 2, 256 );
 			face.lmWidth = w;
 			face.lmHeight = h;
 			total += static_cast<int64_t>( w ) * h;
@@ -898,15 +910,90 @@ void BuildLightmapSamples( SceneData &scene, int requestedChop )
 		const vec3_t &v0 = face.polyVerts[0];
 		float s0 = DotProduct( v0, face.tangentU );
 		float t0 = DotProduct( v0, face.tangentV );
-		int step = static_cast<int>( face.lmChop );
+		float step = face.lmChop;
+
+		const size_t nPoly = face.polyVerts.size();
+		std::vector<vec2_t> poly2D( nPoly );
+		float cS = 0.0f, cT = 0.0f;
+		for ( size_t k = 0; k < nPoly; ++k )
+		{
+			poly2D[k].x = DotProduct( face.polyVerts[k], face.tangentU );
+			poly2D[k].y = DotProduct( face.polyVerts[k], face.tangentV );
+			cS += poly2D[k].x;
+			cT += poly2D[k].y;
+		}
+		if ( nPoly > 0 )
+		{
+			cS /= static_cast<float>( nPoly );
+			cT /= static_cast<float>( nPoly );
+		}
 
 		size_t outIdx = 0;
 		for ( int iy = 0; iy < face.lmHeight; ++iy )
 		{
-			float dT = ( iy * step + face.lmOriginT ) - t0;
+			float pT = iy * step + face.lmOriginT;
 			for ( int ix = 0; ix < face.lmWidth; ++ix )
 			{
-				float dS = ( ix * step + face.lmOriginS ) - s0;
+				float pS = ix * step + face.lmOriginS;
+
+				if ( nPoly >= 3 )
+				{
+					bool inside = true;
+					for ( size_t k = 0; k < nPoly; ++k )
+					{
+						const vec2_t &a = poly2D[k];
+						const vec2_t &b = poly2D[( k + 1 ) % nPoly];
+						float ex = b.x - a.x;
+						float ey = b.y - a.y;
+						float sideC = ex * ( cT - a.y ) - ey * ( cS - a.x );
+						float sideP = ex * ( pT - a.y ) - ey * ( pS - a.x );
+						if ( sideC * sideP < -1e-4f )
+						{
+							inside = false;
+							break;
+						}
+					}
+
+					if ( !inside )
+					{
+						float bestDistSq = 1e30f;
+						float bestS = pS, bestT = pT;
+						for ( size_t k = 0; k < nPoly; ++k )
+						{
+							const vec2_t &a = poly2D[k];
+							const vec2_t &b = poly2D[( k + 1 ) % nPoly];
+							float ex = b.x - a.x;
+							float ey = b.y - a.y;
+							float lenSq = ex * ex + ey * ey;
+							float u = ( lenSq > 1e-8f ) ? std::clamp( ( ( pS - a.x ) * ex + ( pT - a.y ) * ey ) / lenSq, 0.0f, 1.0f ) : 0.0f;
+							float qx = a.x + ex * u;
+							float qy = a.y + ey * u;
+							float dx = pS - qx;
+							float dy = pT - qy;
+							float d2 = dx * dx + dy * dy;
+							if ( d2 < bestDistSq )
+							{
+								bestDistSq = d2;
+								bestS = qx;
+								bestT = qy;
+							}
+						}
+						float toCx = cS - bestS;
+						float toCy = cT - bestT;
+						float toCLen = sqrtf( toCx * toCx + toCy * toCy );
+						if ( toCLen > 1e-4f )
+						{
+							float nudge = std::min( 0.25f, toCLen * 0.5f );
+							bestS += ( toCx / toCLen ) * nudge;
+							bestT += ( toCy / toCLen ) * nudge;
+						}
+						pS = bestS;
+						pT = bestT;
+					}
+				}
+
+				float dS = pS - s0;
+				float dT = pT - t0;
 				vec3_t pt = v0 + face.tangentU * dS + face.tangentV * dT;
 				float planeOff = DotProduct( face.normal, pt ) - face.planeDist;
 				face.samplePositions[outIdx++] = pt - face.normal * planeOff;

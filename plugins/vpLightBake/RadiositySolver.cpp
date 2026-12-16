@@ -89,9 +89,9 @@ void ParallelForFaces( int faceCount, int threadCount, const ProgressCallback &p
 bool RadiositySolver::RayHitsSkyOrMisses( const SceneData &scene, const vec3_t &origin, const vec3_t &dir ) const
 {
 	int triIdx = -1;
-	float t = RaycastBVH( scene, origin, dir, 16000.0f, &triIdx );
+	float t = RaycastBVH( scene, origin, dir, 131072.0f, &triIdx );
 	if ( t <= 0.0f )
-		return true;
+		return false;
 
 	if ( triIdx >= 0 && triIdx < static_cast<int>( scene.occluders.size() ) )
 	{
@@ -253,6 +253,42 @@ void RadiositySolver::ComputeDirectFace( const SceneData &scene, const BakeSetti
 	}
 }
 
+static void SmoothBounceGrid( int w, int h, std::vector<Color3> &grid )
+{
+	if ( w < 2 || h < 2 || static_cast<int>( grid.size() ) != w * h )
+		return;
+
+	std::vector<Color3> tmp( grid.size() );
+	for ( int pass = 0; pass < 2; ++pass )
+	{
+		for ( int y = 0; y < h; ++y )
+		{
+			int y0 = std::max( 0, y - 1 );
+			int y1 = y;
+			int y2 = std::min( h - 1, y + 1 );
+			for ( int x = 0; x < w; ++x )
+			{
+				int x0 = std::max( 0, x - 1 );
+				int x1 = x;
+				int x2 = std::min( w - 1, x + 1 );
+
+				Color3 sum;
+				sum += grid[static_cast<size_t>( y0 ) * w + x0] * 1.0f;
+				sum += grid[static_cast<size_t>( y0 ) * w + x1] * 2.0f;
+				sum += grid[static_cast<size_t>( y0 ) * w + x2] * 1.0f;
+				sum += grid[static_cast<size_t>( y1 ) * w + x0] * 2.0f;
+				sum += grid[static_cast<size_t>( y1 ) * w + x1] * 4.0f;
+				sum += grid[static_cast<size_t>( y1 ) * w + x2] * 2.0f;
+				sum += grid[static_cast<size_t>( y2 ) * w + x0] * 1.0f;
+				sum += grid[static_cast<size_t>( y2 ) * w + x1] * 2.0f;
+				sum += grid[static_cast<size_t>( y2 ) * w + x2] * 1.0f;
+				tmp[static_cast<size_t>( y ) * w + x] = sum * ( 1.0f / 16.0f );
+			}
+		}
+		grid.swap( tmp );
+	}
+}
+
 void RadiositySolver::ComputeBounceFace( const SceneData &scene, const BakeSettings &settings, const std::vector<std::vector<Color3>> &prevBounce, int bounceIdx, int samplesPerLuxel, int faceIdx, std::vector<Color3> &outBounce ) const
 {
 	const BakedFace &face = scene.faces[faceIdx];
@@ -276,66 +312,80 @@ void RadiositySolver::ComputeBounceFace( const SceneData &scene, const BakeSetti
 		refl = Color3( w * face.albedo.r + base, w * face.albedo.g + base, w * face.albedo.b + base );
 	}
 
+	const int gridU = ( bounceIdx == 0 ) ? 6 : 4;
+	const int gridV = ( bounceIdx == 0 ) ? 6 : 4;
+	const int totalSamples = gridU * gridV;
+	(void)samplesPerLuxel;
+
+	constexpr float kMaxBounceIrr = 512.0f;
 	const int luxelCount = static_cast<int>( face.samplePositions.size() );
 	for ( int i = 0; i < luxelCount; ++i )
 	{
 		vec3_t origin = face.samplePositions[i] + face.normal * 0.75f;
 		Color3 accum;
 
-		for ( int s = 0; s < samplesPerLuxel; ++s )
+		for ( int sv = 0; sv < gridV; ++sv )
 		{
-			uint32_t u1bits = XorShift32( rng );
-			uint32_t u2bits = XorShift32( rng );
-			float u1 = static_cast<float>( u2bits & 0xFFFFFF ) * ( 1.0f / 16777216.0f );
-			float phi = static_cast<float>( u1bits & 0xFFFFFF ) * ( 1.0f / 16777216.0f ) * ( 2.0f * static_cast<float>( M_PI ) );
-			float cosTheta = sqrtf( std::max( 0.0f, 1.0f - u1 ) );
-			float sinTheta = sqrtf( std::max( 0.0f, u1 ) );
-			float lx = cosf( phi ) * sinTheta;
-			float ly = sinf( phi ) * sinTheta;
-
-			vec3_t rayDir = VecSafeNormalize( b1 * lx + b2 * ly + face.normal * cosTheta );
-			int hitTriIdx = -1;
-			float hitT = RaycastBVH( scene, origin, rayDir, 8000.0f, &hitTriIdx );
-			if ( hitT > 0.0f && hitTriIdx >= 0 && hitTriIdx < static_cast<int>( scene.occluders.size() ) )
+			for ( int su = 0; su < gridU; ++su )
 			{
-				int hitFaceIdx = scene.occluders[hitTriIdx].faceIndex;
-				if ( hitFaceIdx >= 0 && hitFaceIdx < static_cast<int>( scene.faces.size() ) )
+				float j1 = static_cast<float>( XorShift32( rng ) & 0xFFFFFF ) * ( 1.0f / 16777216.0f );
+				float j2 = static_cast<float>( XorShift32( rng ) & 0xFFFFFF ) * ( 1.0f / 16777216.0f );
+				float u1 = ( static_cast<float>( su ) + j1 ) / static_cast<float>( gridU );
+				float phi = ( ( static_cast<float>( sv ) + j2 ) / static_cast<float>( gridV ) ) * ( 2.0f * static_cast<float>( M_PI ) );
+				float cosTheta = sqrtf( std::max( 0.0f, 1.0f - u1 ) );
+				float sinTheta = sqrtf( std::max( 0.0f, u1 ) );
+				float lx = cosf( phi ) * sinTheta;
+				float ly = sinf( phi ) * sinTheta;
+
+				vec3_t rayDir = VecSafeNormalize( b1 * lx + b2 * ly + face.normal * cosTheta );
+				int hitTriIdx = -1;
+				float hitT = RaycastBVH( scene, origin, rayDir, 8000.0f, &hitTriIdx );
+				if ( hitT > 0.0f && hitTriIdx >= 0 && hitTriIdx < static_cast<int>( scene.occluders.size() ) )
 				{
-					const BakedFace &hitFace = scene.faces[hitFaceIdx];
-					if ( !hitFace.isSky )
+					int hitFaceIdx = scene.occluders[hitTriIdx].faceIndex;
+					if ( hitFaceIdx >= 0 && hitFaceIdx < static_cast<int>( scene.faces.size() ) )
 					{
-						if ( !prevBounce[hitFaceIdx].empty() )
+						const BakedFace &hitFace = scene.faces[hitFaceIdx];
+						if ( !hitFace.isSky )
 						{
-							vec3_t hitPos = origin + rayDir * hitT;
-							Color3 hitIrr;
-							SampleFaceLightGrid( hitFace, prevBounce[hitFaceIdx], hitPos, hitIrr );
-							accum += hitIrr * refl;
+							if ( !prevBounce[hitFaceIdx].empty() )
+							{
+								vec3_t hitPos = origin + rayDir * hitT;
+								Color3 hitIrr;
+								SampleFaceLightGrid( hitFace, prevBounce[hitFaceIdx], hitPos, hitIrr );
+								float peakIrr = std::max( { hitIrr.r, hitIrr.g, hitIrr.b } );
+								if ( peakIrr > kMaxBounceIrr )
+									hitIrr = hitIrr * ( kMaxBounceIrr / peakIrr );
+								accum += hitIrr * refl;
+							}
+						}
+						else if ( scene.sky.enabled )
+						{
+							float sDot = std::max( 0.0f, -DotProduct( rayDir, scene.sky.sunDir ) ) + 0.5f;
+							accum.r += ( sDot * scene.sky.sunColor.r + scene.sky.diffuseColor.r * 0.125f ) * refl.r * settings.sky;
+							accum.g += ( sDot * scene.sky.sunColor.g + scene.sky.diffuseColor.g * 0.125f ) * refl.g * settings.sky;
+							accum.b += ( sDot * scene.sky.sunColor.b + scene.sky.diffuseColor.b * 0.125f ) * refl.b * settings.sky;
 						}
 					}
-					else if ( scene.sky.enabled )
-					{
-						float sDot = std::max( 0.0f, -DotProduct( rayDir, scene.sky.sunDir ) ) + 0.5f;
-						accum.r += ( sDot * scene.sky.sunColor.r + scene.sky.diffuseColor.r * 0.125f ) * refl.r * settings.sky;
-						accum.g += ( sDot * scene.sky.sunColor.g + scene.sky.diffuseColor.g * 0.125f ) * refl.g * settings.sky;
-						accum.b += ( sDot * scene.sky.sunColor.b + scene.sky.diffuseColor.b * 0.125f ) * refl.b * settings.sky;
-					}
 				}
-			}
-			else if ( scene.sky.enabled )
-			{
-				float sunAmt = -DotProduct( rayDir, scene.sky.sunDir );
-				if ( sunAmt > 0.0f )
+				else if ( scene.sky.enabled )
 				{
-					float k = sunAmt * settings.sky;
-					accum.r += scene.sky.sunColor.r * k;
-					accum.g += scene.sky.sunColor.g * k;
-					accum.b += scene.sky.sunColor.b * k;
+					float sunAmt = -DotProduct( rayDir, scene.sky.sunDir );
+					if ( sunAmt > 0.0f )
+					{
+						float k = sunAmt * settings.sky;
+						accum.r += scene.sky.sunColor.r * k;
+						accum.g += scene.sky.sunColor.g * k;
+						accum.b += scene.sky.sunColor.b * k;
+					}
 				}
 			}
 		}
 
-		outBounce[i] = accum * ( 1.0f / static_cast<float>( samplesPerLuxel ) );
+		outBounce[i] = accum * ( 1.0f / static_cast<float>( totalSamples ) );
 	}
+
+	SmoothBounceGrid( face.lmWidth, face.lmHeight, outBounce );
 }
 
 void RadiositySolver::ApplyToneMapping( SceneData &scene, const BakeSettings &settings ) const
