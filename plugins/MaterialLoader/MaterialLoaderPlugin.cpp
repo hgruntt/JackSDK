@@ -302,7 +302,10 @@ int ParseMatFile( const std::filesystem::path &filePath, const bj_host_ext_t *ex
 		}
 
 		bj_material_desc_t desc{};
-		desc.smoothness = 1.0f;
+		// Sane defaults ONLY when omitted in .mat; explicit 0.0 values in .mat are preserved verbatim.
+		desc.smoothness = 0.5f;
+		desc.reflectScale = 0.35f;
+		desc.reliefScale = 1.0f;
 		desc.textureScaleX = 1.0f;
 		desc.textureScaleY = 1.0f;
 		desc.detailScaleX = 1.0f;
