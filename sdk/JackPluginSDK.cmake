@@ -30,7 +30,7 @@ function( target_use_jackpluginsdk target JACK_SDK_DIR )
 		"${JACK_SDK_DIR}/public/PluginMeta.h"
 		"${JACK_SDK_DIR}/public/PluginNodes.h"
 		"${JACK_SDK_DIR}/public/PluginPaths.h"
-		"${JACK_SDK_DIR}/public/JackMaterialApi.h"
+		"${JACK_SDK_DIR}/public/BJextAPI.h"
 		"${JACK_SDK_DIR}/public/PluginPrimitives.h"
 		"${JACK_SDK_DIR}/public/PluginProfile.h"
 		"${JACK_SDK_DIR}/public/PluginRender.h"

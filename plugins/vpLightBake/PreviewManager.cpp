@@ -223,7 +223,7 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 	WadTextureCache &wadCache = GetWadCache();
 	ExternalTextureCache &extTexCache = GetExtTextureCache();
 	const bj_host_ext_t *ext = GetHostExt();
-	const bool useSeparateLightmap = ( ext != nullptr && ext->pfnSetFaceLightmap != nullptr && !settings.renameTextures );
+	const bool useSeparateLightmap = ( ext != nullptr && ext->render != nullptr && ext->render->pfnSetFaceLightmap != nullptr && !settings.renameTextures );
 
 	for ( int i = 0; i < faceCount; ++i )
 	{
@@ -309,7 +309,7 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 				uvPairs[static_cast<size_t>( v ) * 2 + 1] = ( 0.5f + vNorm * static_cast<float>( texH - 1 ) ) / static_cast<float>( texH );
 			}
 
-			if ( !ext->pfnSetFaceLightmap( bf.editorEntityId, bf.editorBrushId, bf.editorFaceId,
+			if ( !ext->render->pfnSetFaceLightmap( bf.editorEntityId, bf.editorBrushId, bf.editorFaceId,
 			                               texW, texH, rgb.data(), uvPairs.data(), vc ) )
 			{
 				++skipped;
@@ -466,8 +466,8 @@ bool PreviewManager::ApplyPreview( const SceneData &scene, const BakeSettings &s
 	if ( useSeparateLightmap && previewed > 0 )
 	{
 		m_extLightmapPreview = true;
-		if ( ext->pfnCommitLightmaps )
-			ext->pfnCommitLightmaps();
+		if ( ext->render && ext->render->pfnCommitLightmaps )
+			ext->render->pfnCommitLightmaps();
 	}
 
 	if ( progressCb )
@@ -492,9 +492,9 @@ bool PreviewManager::RestorePreview( bool immediateDestroy )
 	bool restoredExt = false;
 	if ( m_extLightmapPreview )
 	{
-		if ( const bj_host_ext_t *ext = GetHostExt(); ext && ext->pfnClearFaceLightmaps )
+		if ( const bj_host_ext_t *ext = GetHostExt(); ext && ext->render && ext->render->pfnClearFaceLightmaps )
 		{
-			ext->pfnClearFaceLightmaps();
+			ext->render->pfnClearFaceLightmaps();
 			restoredExt = true;
 		}
 		m_extLightmapPreview = false;

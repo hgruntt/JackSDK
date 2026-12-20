@@ -19,7 +19,7 @@
 #include "PluginPrimitives.h"
 #include "PluginFaces.h"
 #include "PluginActions.h"
-#include "JackMaterialApi.h"
+#include "BJextAPI.h"
 
 plugin_funcs_t gEditorfuncs;
 
@@ -594,8 +594,8 @@ void StopWalkMode()
 		return;
 	g_state.active = false;
 	g_state.brushes.clear();
-	if ( g_hostExt && g_hostExt->pfnSetWalkModeHandler )
-		g_hostExt->pfnSetWalkModeHandler( nullptr, nullptr );
+	if ( g_hostExt && g_hostExt->viewport->pfnSetInputTickHandler )
+		g_hostExt->viewport->pfnSetInputTickHandler( nullptr, nullptr );
 }
 
 void OnWalkTick( float dt, int keyMask, void * )
@@ -611,7 +611,7 @@ void OnWalkTick( float dt, int keyMask, void * )
 
 	float camPos[3] = {};
 	float camAngles[3] = {};
-	if ( !g_hostExt->pfnGetActiveCamera || !g_hostExt->pfnGetActiveCamera( camPos, camAngles ) )
+	if ( !g_hostExt->viewport->pfnGetActiveCamera || !g_hostExt->viewport->pfnGetActiveCamera( camPos, camAngles ) )
 	{
 		StopWalkMode();
 		return;
@@ -716,12 +716,12 @@ void OnWalkTick( float dt, int keyMask, void * )
 		g_state.playerCenter.y,
 		g_state.playerCenter.z + eyeOff
 	};
-	g_hostExt->pfnSetActiveCamera( outPos, camAngles );
+	g_hostExt->viewport->pfnSetActiveCamera( outPos, camAngles );
 }
 
 void StartWalkMode( bool fromPlayerStart )
 {
-	if ( !g_hostExt || !g_hostExt->pfnSetWalkModeHandler || !g_hostExt->pfnGetActiveCamera || !g_hostExt->pfnSetActiveCamera )
+	if ( !g_hostExt || !g_hostExt->viewport->pfnSetInputTickHandler || !g_hostExt->viewport->pfnGetActiveCamera || !g_hostExt->viewport->pfnSetActiveCamera )
 	{
 		Dialog_MessageBox( "Walk Mode",
 		                   "vpWalkMode requires BlackJack camera/walk host extensions.",
@@ -740,7 +740,7 @@ void StartWalkMode( bool fromPlayerStart )
 
 	float camPos[3] = {};
 	float camAngles[3] = {};
-	g_hostExt->pfnGetActiveCamera( camPos, camAngles );
+	g_hostExt->viewport->pfnGetActiveCamera( camPos, camAngles );
 
 	const float standHalfH = g_settings.standHeight * 0.5f;
 	const float standEyeOff = g_settings.standEyeHeight - standHalfH;
@@ -768,10 +768,10 @@ void StartWalkMode( bool fromPlayerStart )
 		g_state.playerCenter.y,
 		g_state.playerCenter.z + standEyeOff
 	};
-	g_hostExt->pfnSetActiveCamera( initPos, camAngles );
+	g_hostExt->viewport->pfnSetActiveCamera( initPos, camAngles );
 
 	g_state.active = true;
-	g_hostExt->pfnSetWalkModeHandler( OnWalkTick, nullptr );
+	g_hostExt->viewport->pfnSetInputTickHandler( OnWalkTick, nullptr );
 }
 
 void ActionToggleWalkMode( int )
@@ -820,22 +820,22 @@ void OnResetSettingsClicked()
 
 	if ( g_hostExt )
 	{
-		if ( g_hostExt->pfnDialogSetFloat )
+		if ( g_hostExt->ui->pfnDialogSetFloat )
 		{
-			g_hostExt->pfnDialogSetFloat( "playerRadius", g_settings.playerRadius );
-			g_hostExt->pfnDialogSetFloat( "standHeight", g_settings.standHeight );
-			g_hostExt->pfnDialogSetFloat( "standEyeHeight", g_settings.standEyeHeight );
-			g_hostExt->pfnDialogSetFloat( "crouchHeight", g_settings.crouchHeight );
-			g_hostExt->pfnDialogSetFloat( "crouchEyeHeight", g_settings.crouchEyeHeight );
-			g_hostExt->pfnDialogSetFloat( "stepHeight", g_settings.stepHeight );
-			g_hostExt->pfnDialogSetFloat( "walkSpeed", g_settings.walkSpeed );
-			g_hostExt->pfnDialogSetFloat( "sprintSpeed", g_settings.sprintSpeed );
-			g_hostExt->pfnDialogSetFloat( "crouchSpeed", g_settings.crouchSpeed );
-			g_hostExt->pfnDialogSetFloat( "jumpSpeed", g_settings.jumpSpeed );
-			g_hostExt->pfnDialogSetFloat( "gravity", g_settings.gravity );
+			g_hostExt->ui->pfnDialogSetFloat( "playerRadius", g_settings.playerRadius );
+			g_hostExt->ui->pfnDialogSetFloat( "standHeight", g_settings.standHeight );
+			g_hostExt->ui->pfnDialogSetFloat( "standEyeHeight", g_settings.standEyeHeight );
+			g_hostExt->ui->pfnDialogSetFloat( "crouchHeight", g_settings.crouchHeight );
+			g_hostExt->ui->pfnDialogSetFloat( "crouchEyeHeight", g_settings.crouchEyeHeight );
+			g_hostExt->ui->pfnDialogSetFloat( "stepHeight", g_settings.stepHeight );
+			g_hostExt->ui->pfnDialogSetFloat( "walkSpeed", g_settings.walkSpeed );
+			g_hostExt->ui->pfnDialogSetFloat( "sprintSpeed", g_settings.sprintSpeed );
+			g_hostExt->ui->pfnDialogSetFloat( "crouchSpeed", g_settings.crouchSpeed );
+			g_hostExt->ui->pfnDialogSetFloat( "jumpSpeed", g_settings.jumpSpeed );
+			g_hostExt->ui->pfnDialogSetFloat( "gravity", g_settings.gravity );
 		}
-		if ( g_hostExt->pfnDialogSetInt )
-			g_hostExt->pfnDialogSetInt( "collideClip", g_settings.collideClip ? 1 : 0 );
+		if ( g_hostExt->ui->pfnDialogSetInt )
+			g_hostExt->ui->pfnDialogSetInt( "collideClip", g_settings.collideClip ? 1 : 0 );
 	}
 
 	if ( g_state.active && prevClip != g_settings.collideClip )
@@ -859,8 +859,8 @@ void ActionWalkModeSettings( int )
 	Dialog_AddSpinBoxFloat( "jumpSpeed", "Jump speed", g_settings.jumpSpeed, 0.0f, 2000.0f, 10.0f, 0 );
 	Dialog_AddSpinBoxFloat( "gravity", "Gravity", g_settings.gravity, 0.0f, 4000.0f, 25.0f, 0 );
 	Dialog_AddCheckBox( "collideClip", "Collide with CLIP brushes", g_settings.collideClip, 0 );
-	if ( g_hostExt && g_hostExt->pfnDialogAddButton )
-		g_hostExt->pfnDialogAddButton( "Reset to Default", OnResetSettingsClicked );
+	if ( g_hostExt && g_hostExt->ui->pfnDialogAddButton )
+		g_hostExt->ui->pfnDialogAddButton( "Reset to Default", OnResetSettingsClicked );
 	Dialog_InitInternalCommand( "Save", OnSaveSettingsClicked );
 	Dialog_End();
 }

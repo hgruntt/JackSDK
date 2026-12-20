@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "PluginMeta.h"
-#include "JackMaterialApi.h"
+#include "BJextAPI.h"
 
 plugin_funcs_t gEditorfuncs;
 
@@ -86,8 +86,8 @@ void NormalizeSlashes( std::string &s )
 
 void LogHostOrSys( const std::string &msg )
 {
-	if ( g_hostExt && g_hostExt->pfnLogMessage )
-		g_hostExt->pfnLogMessage( msg.c_str() );
+	if ( g_hostExt && g_hostExt->ui && g_hostExt->ui->pfnLogMessage )
+		g_hostExt->ui->pfnLogMessage( msg.c_str() );
 	else if ( gEditorfuncs.pfnSys_Printf )
 		Sys_Printf( "%s", msg.c_str() );
 }
@@ -432,7 +432,7 @@ int ParseMatFile( const std::filesystem::path &filePath, const bj_host_ext_t *ex
 			}
 		}
 
-		if ( desc.name[0] != '\0' && ext->pfnRegisterMaterial( &desc ) )
+		if ( desc.name[0] != '\0' && ext->materials && ext->materials->pfnRegisterMaterial( &desc ) )
 			++registered;
 	}
 
@@ -484,8 +484,11 @@ void ReloadAllMaterials( bool logResult )
 	if ( !g_hostExt )
 		return;
 
-	g_hostExt->pfnSetMaterialSettings( &g_settings );
-	g_hostExt->pfnClearMaterials();
+	if ( g_hostExt->materials )
+	{
+		g_hostExt->materials->pfnSetMaterialSettings( &g_settings );
+		g_hostExt->materials->pfnClearMaterials();
+	}
 
 	std::vector<std::filesystem::path> rootDirs;
 	char buf[260] = {};
@@ -521,8 +524,8 @@ void ReloadAllMaterials( bool logResult )
 	g_lastLoadedFiles = static_cast<int>( matFiles.size() );
 	g_lastLoadedMaterials = totalMats;
 
-	if ( g_hostExt->pfnInvalidateViewport )
-		g_hostExt->pfnInvalidateViewport();
+	if ( g_hostExt->ui && g_hostExt->ui->pfnInvalidateViewport )
+		g_hostExt->ui->pfnInvalidateViewport();
 
 	if ( logResult || totalMats > 0 )
 	{
@@ -583,7 +586,8 @@ void ActionMaterialSettings( int /*state*/ )
 		return;
 	}
 
-	g_hostExt->pfnGetMaterialSettings( &g_settings );
+	if ( g_hostExt->materials )
+		g_hostExt->materials->pfnGetMaterialSettings( &g_settings );
 	int dimIdx = ( g_settings.maxTextureDim <= 512 ) ? 0 : ( ( g_settings.maxTextureDim >= 2048 ) ? 2 : 1 );
 
 	Dialog_Begin( "Material Loader Settings" );
@@ -666,8 +670,11 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 
 	matloader::g_hostExt = hostExt;
 	matloader::LoadConfig();
-	hostExt->pfnSetMaterialSettings( &matloader::g_settings );
-	hostExt->pfnRegisterReloadHandler( &matloader::OnHostReload, nullptr );
+	if ( hostExt->materials )
+	{
+		hostExt->materials->pfnSetMaterialSettings( &matloader::g_settings );
+		hostExt->materials->pfnRegisterReloadHandler( &matloader::OnHostReload, nullptr );
+	}
 	matloader::ReloadAllMaterials( false );
 	return 0;
 }

@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "PluginMeta.h"
-#include "JackMaterialApi.h"
+#include "BJextAPI.h"
 
 namespace lightbake
 {

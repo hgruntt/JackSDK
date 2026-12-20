@@ -146,7 +146,7 @@ void OnCompileClicked()
 	if ( const bj_host_ext_t *ext = GetHostExt() )
 	{
 		LogLine( "hostExt: active (%d .mat materials registered)",
-		         ext->pfnGetMaterialCount ? ext->pfnGetMaterialCount() : 0 );
+		         ( ext->materials && ext->materials->pfnGetMaterialCount ) ? ext->materials->pfnGetMaterialCount() : 0 );
 	}
 
 	ScanWadsAndLog( g_wadPath );

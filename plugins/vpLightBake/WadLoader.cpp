@@ -504,7 +504,7 @@ const DecodedWadTexture *ExternalTextureCache::FindOrDecodeMatDiffuse( const cha
 		return nullptr;
 
 	const bj_host_ext_t *ext = GetHostExt();
-	if ( !ext || !ext->pfnDecodeImageFile )
+	if ( !ext || !ext->materials || !ext->materials->pfnDecodeImageFile )
 		return nullptr;
 
 	std::string key;
@@ -525,12 +525,12 @@ const DecodedWadTexture *ExternalTextureCache::FindOrDecodeMatDiffuse( const cha
 
 	CacheItem item;
 	bj_material_desc_t mat{};
-	bool foundMat = ( ext->pfnFindMaterial && ext->pfnFindMaterial( texName, nullptr, &mat ) != 0 );
+	bool foundMat = ( ext->materials->pfnFindMaterial && ext->materials->pfnFindMaterial( texName, nullptr, &mat ) != 0 );
 
 	if ( foundMat && mat.lumaPath[0] != '\0' )
 	{
 		bj_decoded_image_t lumaImg{};
-		if ( ext->pfnDecodeImageFile( mat.lumaPath, 64, &lumaImg ) && lumaImg.rgba && lumaImg.width > 0 && lumaImg.height > 0 )
+		if ( ext->materials->pfnDecodeImageFile( mat.lumaPath, 64, &lumaImg ) && lumaImg.rgba && lumaImg.width > 0 && lumaImg.height > 0 )
 		{
 			size_t nPix = static_cast<size_t>( lumaImg.width ) * static_cast<size_t>( lumaImg.height );
 			double sr = 0.0, sg = 0.0, sb = 0.0;
@@ -549,8 +549,8 @@ const DecodedWadTexture *ExternalTextureCache::FindOrDecodeMatDiffuse( const cha
 					static_cast<float>( ( sb / nPix ) / 255.0 ) );
 			}
 		}
-		if ( ext->pfnFreeDecodedImage )
-			ext->pfnFreeDecodedImage( &lumaImg );
+		if ( ext->materials->pfnFreeDecodedImage )
+			ext->materials->pfnFreeDecodedImage( &lumaImg );
 	}
 
 	std::string diffPath;
@@ -562,7 +562,7 @@ const DecodedWadTexture *ExternalTextureCache::FindOrDecodeMatDiffuse( const cha
 	if ( !diffPath.empty() )
 	{
 		bj_decoded_image_t diffImg{};
-		if ( ext->pfnDecodeImageFile( diffPath.c_str(), 128, &diffImg ) && diffImg.rgba && diffImg.width > 0 && diffImg.height > 0 )
+		if ( ext->materials->pfnDecodeImageFile( diffPath.c_str(), 128, &diffImg ) && diffImg.rgba && diffImg.width > 0 && diffImg.height > 0 )
 		{
 			size_t nPix = static_cast<size_t>( diffImg.width ) * static_cast<size_t>( diffImg.height );
 			item.hasDiffuse = true;
@@ -577,8 +577,8 @@ const DecodedWadTexture *ExternalTextureCache::FindOrDecodeMatDiffuse( const cha
 				item.diffuse.rgb[i * 3 + 2] = diffImg.rgba[i * 4 + 2];
 			}
 		}
-		if ( ext->pfnFreeDecodedImage )
-			ext->pfnFreeDecodedImage( &diffImg );
+		if ( ext->materials->pfnFreeDecodedImage )
+			ext->materials->pfnFreeDecodedImage( &diffImg );
 	}
 
 	auto [ins, ok] = m_cache.emplace( std::move( key ), std::move( item ) );
