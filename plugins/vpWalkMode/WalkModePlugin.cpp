@@ -946,5 +946,19 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 		return -1;
 
 	walkmode::g_hostExt = hostExt;
+	if ( hostExt->ui && hostExt->ui->pfnRegisterToolbarButton )
+	{
+		static const bj_toolbar_item_t kItem = {
+			"vpWalkMode.toggle",
+			"Walk",
+			"Walk Mode (Toggle)",
+			"walk",
+			BJ_TOOLBAR_PLUGINS,
+			0, 0,
+			[]( void * ) { walkmode::ActionToggleWalkMode( 0 ); },
+			nullptr
+		};
+		hostExt->ui->pfnRegisterToolbarButton( &kItem );
+	}
 	return 0;
 }

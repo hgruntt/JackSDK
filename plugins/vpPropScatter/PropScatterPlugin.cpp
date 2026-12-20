@@ -891,5 +891,19 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 		return -1;
 
 	propscatter::g_hostExt = hostExt;
+	if ( hostExt->ui && hostExt->ui->pfnRegisterToolbarButton )
+	{
+		static const bj_toolbar_item_t kBrush = {
+			"vpPropScatter.brush",
+			"Scatter",
+			"Paint Props Brush (Toggle)",
+			"brush",
+			BJ_TOOLBAR_PLUGINS,
+			0, 0,
+			[]( void * ) { propscatter::ActionTogglePaintBrush( 0 ); },
+			nullptr
+		};
+		hostExt->ui->pfnRegisterToolbarButton( &kBrush );
+	}
 	return 0;
 }

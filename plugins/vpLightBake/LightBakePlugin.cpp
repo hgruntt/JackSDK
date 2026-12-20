@@ -409,5 +409,19 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 	if ( !hostExt || version != BJ_HOST_EXT_VERSION || hostExt->structSize < sizeof( bj_host_ext_t ) )
 		return -1;
 	lightbake::SetHostExt( hostExt );
+	if ( hostExt->ui && hostExt->ui->pfnRegisterToolbarButton )
+	{
+		static const bj_toolbar_item_t kBake = {
+			"vpLightBake.compile",
+			"Bake",
+			"Compile Light Preview (vpLightBake)",
+			"light",
+			BJ_TOOLBAR_PLUGINS,
+			0, 0,
+			[]( void * ) { lightbake::ActionCompileLight( 0 ); },
+			nullptr
+		};
+		hostExt->ui->pfnRegisterToolbarButton( &kBake );
+	}
 	return 0;
 }

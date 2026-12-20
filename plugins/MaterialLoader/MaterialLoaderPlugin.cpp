@@ -676,5 +676,19 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 		hostExt->materials->pfnRegisterReloadHandler( &matloader::OnHostReload, nullptr );
 	}
 	matloader::ReloadAllMaterials( false );
+	if ( hostExt->ui && hostExt->ui->pfnRegisterToolbarButton )
+	{
+		static const bj_toolbar_item_t kMat = {
+			"MaterialLoader.reload",
+			"Mats",
+			"Reload Materials (.mat)",
+			"mat",
+			BJ_TOOLBAR_PLUGINS,
+			0, 0,
+			[]( void * ) { matloader::ActionReloadMaterials( 0 ); },
+			nullptr
+		};
+		hostExt->ui->pfnRegisterToolbarButton( &kMat );
+	}
 	return 0;
 }

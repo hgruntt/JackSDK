@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define BJ_HOST_EXT_VERSION 2
+#define BJ_HOST_EXT_VERSION 3
 
 // Subsystem interface IDs for pfnGetInterface()
 #define BJ_EXT_IFACE_MATERIALS "BJ_Materials_v1"
@@ -106,6 +106,57 @@ typedef void (*pfnBjWalkTickCallback_t)(float dtSeconds, int keyMask, void* user
 typedef void (*pfnBjPaint3DCallback_t)(int eventType, const float* hitPos3, const float* hitNormal3, int shiftDown, void* userData);
 typedef void (*pfnBjRenderOverlayCallback_t)(int renderMode3D, const float* camPos3, void* userData);
 typedef void (*pfnBjTickCallback_t)(float dtSeconds, void* userData);
+typedef void (*pfnBjToolbarCallback_t)(void* userData);
+
+// Toolbar slots for plugin buttons
+#define BJ_TOOLBAR_MAIN    0   // Top main toolbar
+#define BJ_TOOLBAR_TOOLS   1   // Left vertical tools bar
+#define BJ_TOOLBAR_PLUGINS 2   // Dedicated Plugins toolbar (created on demand)
+
+typedef struct bj_toolbar_item_s {
+    const char* id;          // Unique item id, e.g. "vpGizmo3D.translate"
+    const char* label;       // Short label
+    const char* tooltip;     // Tooltip text
+    const char* iconKey;     // Built-in icon hint: "move", "rotate", "scale", "gizmo", "walk", "fog", "brush", "sound", "light"
+    int toolbarSlot;         // BJ_TOOLBAR_*
+    int checkable;           // 1 = toggle button
+    int checked;             // initial checked state
+    pfnBjToolbarCallback_t onClick;
+    void* userData;
+} bj_toolbar_item_t;
+
+// Raw 3D viewport input event for gizmo / manipulation plugins
+#define BJ_VP_EVENT_MOUSE_MOVE    0
+#define BJ_VP_EVENT_MOUSE_PRESS   1
+#define BJ_VP_EVENT_MOUSE_RELEASE 2
+#define BJ_VP_EVENT_KEY_PRESS     3
+
+#define BJ_MOD_SHIFT (1 << 0)
+#define BJ_MOD_CTRL  (1 << 1)
+#define BJ_MOD_ALT   (1 << 2)
+
+#define BJ_BTN_LEFT   1
+#define BJ_BTN_RIGHT  2
+#define BJ_BTN_MIDDLE 3
+
+typedef struct bj_viewport_event_s {
+    int type;           // BJ_VP_EVENT_*
+    int button;         // BJ_BTN_* for mouse press/release
+    int key;            // ASCII upper ('G','R','S','X','Y','Z') or special (27=Esc, 13=Enter)
+    int modifiers;      // BJ_MOD_*
+    int mouseX;
+    int mouseY;
+    int deltaX;
+    int deltaY;
+    float rayOrigin[3];
+    float rayDir[3];
+    int viewWidth;
+    int viewHeight;
+    float fovDeg;
+} bj_viewport_event_t;
+
+// Return non-zero if event was consumed by the plugin.
+typedef int (*pfnBjViewportInputCallback_t)(const bj_viewport_event_t* ev, void* userData);
 
 //=====================================================================================
 // Modular subsystem interfaces (versioned & independently extensible)
@@ -171,6 +222,12 @@ typedef struct bj_ext_viewport_s {
 
     // Host raycast against renderable brush faces
     int  (*pfnRaycastWorld)(const float* origin3, const float* dir3, float maxDist, bj_ray_hit_t* outHit);
+
+    // Grid / snap info and raw 3D viewport input hook (for gizmo/transform plugins)
+    int  (*pfnGetGridSize)(void);
+    int  (*pfnIsSnapEnabled)(void);
+    void (*pfnRegisterViewportInputHook)(pfnBjViewportInputCallback_t cb, void* userData);
+    void (*pfnUnregisterViewportInputHook)(pfnBjViewportInputCallback_t cb, void* userData);
 } bj_ext_viewport_t;
 
 typedef struct bj_ext_scene_s {
@@ -185,6 +242,19 @@ typedef struct bj_ext_scene_s {
     int      (*pfnUpsertEntityKeyValue)(const char* classname, const char* key, const char* value);
     uint32_t (*pfnSpawnEntityCopy)(uint32_t templateEntityId, const char* fallbackClass, const char* fallbackModel,
                                    const float* origin3, const float* angles3, float scale, int hasScale);
+
+    // Selection bounds & transforms (entities + brushes, preserves clipped brush geometry)
+    int      (*pfnGetSelectedBrushCount)(void);
+    uint32_t (*pfnGetSelectedBrushIdAt)(int index);
+    int      (*pfnGetSelectionBounds)(float* outMins3, float* outMaxs3);
+    void     (*pfnTranslateSelection)(const float* delta3);
+    void     (*pfnRotateSelection)(const float* pivot3, const float* anglesDelta3);
+    void     (*pfnScaleSelection)(const float* pivot3, const float* scaleFactor3);
+    void*    (*pfnCaptureSelectionSnapshot)(void);
+    void     (*pfnRestoreSelectionSnapshot)(void* snapshot);
+    void     (*pfnFreeSelectionSnapshot)(void* snapshot);
+    // Create a convex solid brush directly in worldspawn from plane triplets (faceCount * 9 floats).
+    uint32_t (*pfnAddBrushFromPlanes)(int faceCount, const float* planePts9Array, const char* textureName);
 } bj_ext_scene_t;
 
 typedef struct bj_ext_ui_s {
@@ -199,6 +269,10 @@ typedef struct bj_ext_ui_s {
     void (*pfnDialogSetInt)(const char* key, int value);
     void (*pfnDialogAddSliderFloat)(const char* key, const char* label, float value, float minVal, float maxVal, float step);
     void (*pfnDialogRegisterChangeHandler)(void (*cb)(const char* key));
+
+    // Toolbar integration (BJextAPI v3)
+    int  (*pfnRegisterToolbarButton)(const bj_toolbar_item_t* item);
+    void (*pfnSetToolbarButtonChecked)(const char* id, int checked);
 } bj_ext_ui_t;
 
 //=====================================================================================

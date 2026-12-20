@@ -352,5 +352,19 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 		return -1;
 
 	fogpreview::g_hostExt = hostExt;
+	if ( hostExt->ui && hostExt->ui->pfnRegisterToolbarButton )
+	{
+		static const bj_toolbar_item_t kToggle = {
+			"vpFogPreview.toggle",
+			"Fog",
+			"Toggle Fog Preview in 3D",
+			"fog",
+			BJ_TOOLBAR_PLUGINS,
+			0, 0,
+			[]( void * ) { fogpreview::ActionToggleFogPreview( 0 ); },
+			nullptr
+		};
+		hostExt->ui->pfnRegisterToolbarButton( &kToggle );
+	}
 	return 0;
 }

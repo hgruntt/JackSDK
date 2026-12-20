@@ -840,5 +840,19 @@ DLL_EXPORT int vpBlackJackExtInit( const bj_host_ext_t *hostExt, int version )
 
 	soundpreview::g_hostExt = hostExt;
 	soundpreview::EnsureUiTimer();
+	if ( hostExt->ui && hostExt->ui->pfnRegisterToolbarButton )
+	{
+		static const bj_toolbar_item_t kAmb = {
+			"vpSoundPreview.toggle3D",
+			"Sound",
+			"Toggle 3D Ambient Preview",
+			"sound",
+			BJ_TOOLBAR_PLUGINS,
+			0, 0,
+			[]( void * ) { soundpreview::ActionToggle3DAmbient( 0 ); },
+			nullptr
+		};
+		hostExt->ui->pfnRegisterToolbarButton( &kAmb );
+	}
 	return 0;
 }
