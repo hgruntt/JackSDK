@@ -57,6 +57,7 @@ struct Settings
 	float brushRadius = 160.0f;
 	float brushStrength = 10.0f;
 	float flattenHeight = 0.0f;
+	bool autoApplyOnStroke = true;
 
 	// Tunnel settings
 	float tunnelRadius = 128.0f;
@@ -87,6 +88,7 @@ struct LiveTerrain
 	int size = 17;          // gridCells + 1 vertices per side
 	float cellSize = 64.0f;
 	std::vector<float> heights; // size * size
+	std::vector<int> appliedBrushIds; // map brushes owned by current heightfield
 };
 
 LiveTerrain g_live;
@@ -276,6 +278,8 @@ static void ApplyBrushStroke( Vec3 center, int mode )
 	}
 }
 
+static void ApplyTerrainToMap( bool keepBrushActive = false );
+
 static int OnViewportInput( const bj_viewport_event_t *ev, void * )
 {
 	if ( !ev || !g_live.brushActive ) return 0;
@@ -325,6 +329,8 @@ static int OnViewportInput( const bj_viewport_event_t *ev, void * )
 		if ( g_live.painting )
 		{
 			g_live.painting = false;
+			if ( g_settings.autoApplyOnStroke )
+				ApplyTerrainToMap( true );
 			return 1;
 		}
 	}
@@ -344,55 +350,62 @@ static void OnRenderOverlay( int, const float *, void * )
 	glEnable( GL_DEPTH_TEST );
 
 	int n = g_live.size - 1;
-	// Translucent shaded triangles
-	glBegin( GL_TRIANGLES );
-	for ( int y = 0; y < n; ++y )
+	// Draw translucent preview mesh only before first apply or while actively painting a stroke;
+	// once optimized brushes are on the map and idle, show the real brushes + brush cursor ring (no Z-fighting).
+	if ( g_live.appliedBrushIds.empty() || g_live.painting )
 	{
-		for ( int x = 0; x < n; ++x )
-		{
-			Vec3 p00 = VertexPos( x, y );
-			Vec3 p10 = VertexPos( x + 1, y );
-			Vec3 p01 = VertexPos( x, y + 1 );
-			Vec3 p11 = VertexPos( x + 1, y + 1 );
-
-			auto emitTri = []( Vec3 a, Vec3 b, Vec3 c ) {
-				Vec3 nr = vnorm( vcross( vsub( b, a ), vsub( c, a ) ) );
-				float shade = 0.45f + 0.55f * fabsf( nr.z );
-				float h = std::max( 0.0f, std::min( 1.0f, ( ( a.z + b.z + c.z ) / 3.0f + 32.0f ) / 128.0f ) );
-				glColor4f( ( 0.25f + 0.35f * h ) * shade, ( 0.55f + 0.20f * h ) * shade, 0.28f * shade, 0.58f );
-				glVertex3f( a.x, a.y, a.z );
-				glVertex3f( b.x, b.y, b.z );
-				glVertex3f( c.x, c.y, c.z );
-			};
-			emitTri( p00, p10, p11 );
-			emitTri( p00, p11, p01 );
-		}
-	}
-	glEnd();
-
-	// Crisp wireframe grid
-	glLineWidth( 1.0f );
-	glColor4f( 0.85f, 1.0f, 0.78f, 0.45f );
-	glBegin( GL_LINES );
-	for ( int y = 0; y <= n; ++y )
-	{
-		for ( int x = 0; x < n; ++x )
-		{
-			Vec3 a = VertexPos( x, y ), b = VertexPos( x + 1, y );
-			glVertex3f( a.x, a.y, a.z + 0.4f );
-			glVertex3f( b.x, b.y, b.z + 0.4f );
-		}
-	}
-	for ( int x = 0; x <= n; ++x )
-	{
+		glEnable( GL_POLYGON_OFFSET_FILL );
+		glPolygonOffset( -2.0f, -2.0f );
+		glBegin( GL_TRIANGLES );
 		for ( int y = 0; y < n; ++y )
 		{
-			Vec3 a = VertexPos( x, y ), b = VertexPos( x, y + 1 );
-			glVertex3f( a.x, a.y, a.z + 0.4f );
-			glVertex3f( b.x, b.y, b.z + 0.4f );
+			for ( int x = 0; x < n; ++x )
+			{
+				Vec3 p00 = VertexPos( x, y );
+				Vec3 p10 = VertexPos( x + 1, y );
+				Vec3 p01 = VertexPos( x, y + 1 );
+				Vec3 p11 = VertexPos( x + 1, y + 1 );
+
+				auto emitTri = []( Vec3 a, Vec3 b, Vec3 c ) {
+					Vec3 nr = vnorm( vcross( vsub( b, a ), vsub( c, a ) ) );
+					float shade = 0.45f + 0.55f * fabsf( nr.z );
+					float h = std::max( 0.0f, std::min( 1.0f, ( ( a.z + b.z + c.z ) / 3.0f + 32.0f ) / 128.0f ) );
+					glColor4f( ( 0.25f + 0.35f * h ) * shade, ( 0.55f + 0.20f * h ) * shade, 0.28f * shade, 0.58f );
+					glVertex3f( a.x, a.y, a.z + 0.5f );
+					glVertex3f( b.x, b.y, b.z + 0.5f );
+					glVertex3f( c.x, c.y, c.z + 0.5f );
+				};
+				emitTri( p00, p10, p11 );
+				emitTri( p00, p11, p01 );
+			}
 		}
+		glEnd();
+		glDisable( GL_POLYGON_OFFSET_FILL );
+
+		// Crisp wireframe grid
+		glLineWidth( 1.0f );
+		glColor4f( 0.85f, 1.0f, 0.78f, 0.45f );
+		glBegin( GL_LINES );
+		for ( int y = 0; y <= n; ++y )
+		{
+			for ( int x = 0; x < n; ++x )
+			{
+				Vec3 a = VertexPos( x, y ), b = VertexPos( x + 1, y );
+				glVertex3f( a.x, a.y, a.z + 0.9f );
+				glVertex3f( b.x, b.y, b.z + 0.9f );
+			}
+		}
+		for ( int x = 0; x <= n; ++x )
+		{
+			for ( int y = 0; y < n; ++y )
+			{
+				Vec3 a = VertexPos( x, y ), b = VertexPos( x, y + 1 );
+				glVertex3f( a.x, a.y, a.z + 0.9f );
+				glVertex3f( b.x, b.y, b.z + 0.9f );
+			}
+		}
+		glEnd();
 	}
-	glEnd();
 
 	// 3D Brush Cursor Ring
 	if ( g_live.hasHit )
@@ -469,7 +482,7 @@ static void AppendOutwardPlane9( std::vector<float> &arr, Vec3 p0, Vec3 p1, Vec3
 	arr.push_back( p2.x ); arr.push_back( p2.y ); arr.push_back( p2.z );
 }
 
-static void ApplyTerrainToMap()
+static void ApplyTerrainToMap( bool keepBrushActive )
 {
 	EnsureHeightfield( false );
 	if ( !g_hostExt || !g_hostExt->scene || !g_hostExt->scene->pfnAddBrushFromPlanes )
@@ -479,6 +492,13 @@ static void ApplyTerrainToMap()
 	}
 	if ( g_hostExt->scene->pfnPushUndo )
 		g_hostExt->scene->pfnPushUndo();
+
+	if ( g_hostExt->scene->pfnDeleteById && !g_live.appliedBrushIds.empty() )
+	{
+		for ( int id : g_live.appliedBrushIds )
+			g_hostExt->scene->pfnDeleteById( id );
+		g_live.appliedBrushIds.clear();
+	}
 
 	int n = g_live.size - 1;
 	float minH = 1e30f;
@@ -504,8 +524,12 @@ static void ApplyTerrainToMap()
 		AppendOutwardPlane9( pts, p10, b10, b11, c ); // +X
 		AppendOutwardPlane9( pts, p11, b11, b01, c ); // +Y
 		AppendOutwardPlane9( pts, p01, b01, b00, c ); // -X
-		if ( g_hostExt->scene->pfnAddBrushFromPlanes( 6, pts.data(), g_settings.terrainTex ) != 0 )
+		int newId = g_hostExt->scene->pfnAddBrushFromPlanes( 6, pts.data(), g_settings.terrainTex );
+		if ( newId != 0 )
+		{
+			g_live.appliedBrushIds.push_back( newId );
 			++added;
+		}
 	};
 
 	auto addQuadPrism = [&]( Vec3 p00, Vec3 p10, Vec3 p11, Vec3 p01 ) {
@@ -523,8 +547,12 @@ static void ApplyTerrainToMap()
 		AppendOutwardPlane9( pts, p10, b10, b11, c ); // +X
 		AppendOutwardPlane9( pts, p11, b11, b01, c ); // +Y
 		AppendOutwardPlane9( pts, p01, b01, b00, c ); // -X
-		if ( g_hostExt->scene->pfnAddBrushFromPlanes( 6, pts.data(), g_settings.terrainTex ) != 0 )
+		int newId = g_hostExt->scene->pfnAddBrushFromPlanes( 6, pts.data(), g_settings.terrainTex );
+		if ( newId != 0 )
+		{
+			g_live.appliedBrushIds.push_back( newId );
 			++added;
+		}
 	};
 
 	auto addPrism = [&]( Vec3 a, Vec3 b, Vec3 c ) {
@@ -540,8 +568,12 @@ static void ApplyTerrainToMap()
 		AppendOutwardPlane9( pts, a, b, bb, center );
 		AppendOutwardPlane9( pts, b, c, cb, center );
 		AppendOutwardPlane9( pts, c, a, ab, center );
-		if ( g_hostExt->scene->pfnAddBrushFromPlanes( 5, pts.data(), g_settings.terrainTex ) != 0 )
+		int newId = g_hostExt->scene->pfnAddBrushFromPlanes( 5, pts.data(), g_settings.terrainTex );
+		if ( newId != 0 )
+		{
+			g_live.appliedBrushIds.push_back( newId );
 			++added;
+		}
 	};
 
 	// Pass 1: classify cells (flat vs non-flat) and greedy-merge flat cells into large rectangles
@@ -646,9 +678,12 @@ static void ApplyTerrainToMap()
 		}
 	}
 
-	g_live.brushActive = false;
-	g_live.painting = false;
-	SyncToolbarCheck();
+	if ( !keepBrushActive )
+	{
+		g_live.brushActive = false;
+		g_live.painting = false;
+		SyncToolbarCheck();
+	}
 	if ( g_hostExt->ui && g_hostExt->ui->pfnInvalidateViewport )
 		g_hostExt->ui->pfnInvalidateViewport();
 
@@ -810,6 +845,7 @@ static void ReadSettings()
 	g_settings.brushRadius = Dialog_QueryArgumentFloat( "brushRad" );
 	g_settings.brushStrength = Dialog_QueryArgumentFloat( "brushStr" );
 	g_settings.flattenHeight = Dialog_QueryArgumentFloat( "flatH" );
+	g_settings.autoApplyOnStroke = ( Dialog_QueryArgumentInt( "autoApply" ) != 0 );
 	Dialog_QueryArgument( "terrainTex", g_settings.terrainTex, sizeof( g_settings.terrainTex ) );
 
 	g_settings.tunnelRadius = Dialog_QueryArgumentFloat( "tRadius" );
@@ -831,9 +867,31 @@ static void OnToggleBrushClicked()
 	LogMsg( g_live.brushActive ? "TerrainSculptor: 3D Sculpt Brush ON (LMB paint, Shift=Smooth, Ctrl=Invert, Esc=Exit)" : "TerrainSculptor: 3D Sculpt Brush OFF" );
 }
 
-static void OnApplyNoiseClicked() { ReadSettings(); ApplyFbmNoise(); Dialog_Printf( "Applied fBm noise to live terrain." ); }
-static void OnResetFlatClicked()  { ReadSettings(); EnsureHeightfield( true ); if ( g_hostExt && g_hostExt->ui && g_hostExt->ui->pfnInvalidateViewport ) g_hostExt->ui->pfnInvalidateViewport(); Dialog_Printf( "Reset terrain to flat." ); }
-static void OnApplyTerrainClicked() { ReadSettings(); ApplyTerrainToMap(); }
+static void OnApplyNoiseClicked()
+{
+	ReadSettings();
+	ApplyFbmNoise();
+	if ( g_settings.autoApplyOnStroke )
+		ApplyTerrainToMap( g_live.brushActive );
+	else
+		Dialog_Printf( "Applied fBm noise to live terrain." );
+}
+static void OnResetFlatClicked()
+{
+	ReadSettings();
+	EnsureHeightfield( true );
+	if ( !g_live.appliedBrushIds.empty() && g_hostExt && g_hostExt->scene && g_hostExt->scene->pfnDeleteById )
+	{
+		if ( g_hostExt->scene->pfnPushUndo ) g_hostExt->scene->pfnPushUndo();
+		for ( int id : g_live.appliedBrushIds )
+			g_hostExt->scene->pfnDeleteById( id );
+		g_live.appliedBrushIds.clear();
+	}
+	if ( g_hostExt && g_hostExt->ui && g_hostExt->ui->pfnInvalidateViewport )
+		g_hostExt->ui->pfnInvalidateViewport();
+	Dialog_Printf( "Reset terrain to flat." );
+}
+static void OnApplyTerrainClicked() { ReadSettings(); ApplyTerrainToMap( false ); }
 static void OnApplyTunnelClicked()  { ReadSettings(); ApplyTunnelToMap(); }
 static void OnExportTerrainClicked() { ReadSettings(); ExportTerrainMap(); }
 static void OnGenTunnelClicked()  { ReadSettings(); GenerateTunnelMap(); }
@@ -855,6 +913,7 @@ void ActionOpenDialog( int )
 	Dialog_AddSpinBoxFloat( "brushRad", "Brush radius", g_settings.brushRadius, 16.0f, 4096.0f, 16.0f, 0 );
 	Dialog_AddSpinBoxFloat( "brushStr", "Brush strength", g_settings.brushStrength, 1.0f, 512.0f, 4.0f, 0 );
 	Dialog_AddSpinBoxFloat( "flatH", "Flatten target height", g_settings.flattenHeight, -8192.0f, 8192.0f, 16.0f, 0 );
+	Dialog_AddCheckBox( "autoApply", "Auto-apply optimized brushes on stroke", g_settings.autoApplyOnStroke, 0 );
 
 	Dialog_AddSpinBoxFloat( "gridCells", "Terrain grid cells (NxN)", static_cast<float>( g_settings.gridCells ), 2.0f, 64.0f, 2.0f, 0 );
 	Dialog_AddSpinBoxFloat( "cellSize", "Terrain cell size", g_settings.cellSize, 16.0f, 1024.0f, 16.0f, 0 );

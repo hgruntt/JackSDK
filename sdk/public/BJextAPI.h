@@ -228,6 +228,10 @@ typedef struct bj_ext_viewport_s {
     int  (*pfnIsSnapEnabled)(void);
     void (*pfnRegisterViewportInputHook)(pfnBjViewportInputCallback_t cb, void* userData);
     void (*pfnUnregisterViewportInputHook)(pfnBjViewportInputCallback_t cb, void* userData);
+
+    // Viewport PNG screenshot capture (0=3D, 1=TopXY, 2=FrontXZ, 3=SideYZ)
+    int  (*pfnCaptureViewportPng)(int viewId, int maxWidth, uint8_t** outPngBytes, int* outByteLen);
+    void (*pfnFreeCapturedImage)(uint8_t* ptr);
 } bj_ext_viewport_t;
 
 typedef struct bj_ext_scene_s {
@@ -255,6 +259,21 @@ typedef struct bj_ext_scene_s {
     void     (*pfnFreeSelectionSnapshot)(void* snapshot);
     // Create a convex solid brush directly in worldspawn from plane triplets (faceCount * 9 floats).
     uint32_t (*pfnAddBrushFromPlanes)(int faceCount, const float* planePts9Array, const char* textureName);
+
+    // MCP / automation scene manipulation helpers
+    uint32_t (*pfnCreateEntityWithBox)(const char* classname, const float* origin3, const float* angles3,
+                                       const char* kvPairsNewline, const float* boxMins3, const float* boxMaxs3,
+                                       const char* textureName);
+    int      (*pfnSetEntityKeyValueById)(uint32_t entityId, const char* key, const char* value);
+    // faceIndex == -1 updates all faces; uvMask bits: 1=scaleU, 2=scaleV, 4=shiftU, 8=shiftV, 16=rotation
+    int      (*pfnSetBrushFaceTexture)(uint32_t brushId, int faceIndex, const char* textureName,
+                                       const float* uvScaleShiftRot5, int uvMask);
+    int      (*pfnDeleteById)(uint32_t objectId);
+    void     (*pfnSelectByIds)(const uint32_t* ids, int count, int clearPrev);
+    int      (*pfnGetLoadedTextureCount)(void);
+    const char* (*pfnGetLoadedTextureNameAt)(int index);
+    void     (*pfnUndo)(void);
+    void     (*pfnRedo)(void);
 } bj_ext_scene_t;
 
 typedef struct bj_ext_ui_s {
